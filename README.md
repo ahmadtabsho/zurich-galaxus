@@ -5,7 +5,7 @@
 ### Hack Apertus x Galaxus: product image classification
 https://www.kaggle.com/competitions/hackapertus-galaxus
 
-**Team: PrismAI** — Ahmad Tabsho (lead), Tacdin Ozmen, Daniela Muc, Christina Klochko
+**Team: PrismAI** — Ahmad Tabsho, Tacdin Ozmen, Daniela Muc, Christina Klochko
 
 Kaggle team PrismAI: public leaderboard 0.88818 (our six-head model) and 0.894 (team ensemble); final submission: the v4 blend of both.
 

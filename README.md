@@ -28,6 +28,10 @@ air-gapped or in a Swiss sovereign cloud.
 | Best leaderboard model, v2 (trains the checkpoint v3 uses) | [src/apertus_siglip_dinov2_6heads_hf_v2.ipynb](src/apertus_siglip_dinov2_6heads_hf_v2.ipynb) |
 | First method: CLIP projector + LoRA, JSON answers | [src/apertus_clip_projector_hf_v2.ipynb](src/apertus_clip_projector_hf_v2.ipynb) (also `_hf`, local and Kaggle versions) |
 
+**Starting point and tools:** built from the Hack Apertus template repository (this layout, `reference/` and the
+organizers' Qwen 3.5 9B reference notebook). AI coding assistants were used during the sprint, including Claude Code
+for notebook engineering, debugging and writing the report.
+
 **Run it:** a Hugging Face JupyterLab Space with an A100 80 GB (bfloat16 is required; Apertus overflows in
 float16), secrets `HF_TOKEN` and `KAGGLE_API_TOKEN`. Run the v2 notebook from the top, then the v3 notebook in
 the same Space, then v4 (it also runs on its own). After 13:00 CET set `PREDICT_FINAL = True` and v4 writes

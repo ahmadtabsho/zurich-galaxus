@@ -1,0 +1,454 @@
+\documentclass[10pt,a4paper]{article}
+
+% ---------------------------------------------------------------- packages
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=1.9cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+
+\definecolor{accent}{HTML}{1F6FD1}
+\definecolor{accentbg}{HTML}{E7F1FB}
+\definecolor{edge}{HTML}{9A9A92}
+\definecolor{codebg}{HTML}{F5F5F3}
+\definecolor{quiet}{HTML}{5F5F5A}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{codebg},
+  keywordstyle=\color{accent}\bfseries,
+  stringstyle=\color{quiet},
+  columns=fullflexible, keepspaces=true,
+  showstringspaces=false, breaklines=true,
+  xleftmargin=4pt, xrightmargin=4pt, aboveskip=8pt, belowskip=8pt
+}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\renewcommand{\arraystretch}{1.2}
+
+\title{\textbf{PrismAI --- Technical Report}\\[4pt]
+\large Apertus v1.5 for Galaxus Product Image Classification}
+\author{Team PrismAI --- Ahmad Tabsho}
+\date{28 November 2026}
+
+\begin{document}
+\maketitle
+
+% =====================================================================
+\section{Summary}
+
+Every result in this report is measured on our own holdout: 600 images of 378 whole products from
+\code{train.csv} that no model was trained on. Our best model scores \textbf{0.861 macro F1} on it. It is
+the dual-encoder six-head model: SigLIP-384 and DINOv2-Large image features fed into Apertus v1.5 8B with
+LoRA, with one classification head per dimension. The simpler CLIP projector + LoRA model, which writes a
+six-field JSON answer, scores 0.750 macro F1 (0.900 weighted) on the same 600 images.
+
+\begin{itemize}
+  \item \textbf{Task:} label each Galaxus product image on six dimensions (subject, background, perspective,
+        individuals, text type, text language).
+  \item \textbf{Method 1, CLIP + JSON generation:} CLIP patch features are projected into Apertus's embedding
+        space as 256 image tokens, followed by the product context; Apertus answers in JSON. A projector-only
+        smoke run scored 0.411 / 0.162 (weighted / macro F1, strict parsing); LoRA, all 11,276 training images,
+        3 epochs and a tokenization fix lifted it to 0.900 / 0.750.
+  \item \textbf{Method 2, dual encoders + six heads (best holdout, 0.861 macro F1):} SigLIP and DINOv2 features plus
+        pixel statistics become 83 visual tokens; Apertus runs one forward pass and six heads output 41 class
+        logits, so every answer is valid. It adds label cleaning, class-weighted focal loss, rare-class
+        oversampling, mirroring, guideline rules and holdout calibration.
+  \item \textbf{Kaggle:} our best public leaderboard score is \textbf{0.88818} (macro F1, dev), from method 2 (v2).
+        v3 adds a weight-loading fix, a second-seed ensemble, flip test-time augmentation and cross-checked
+        calibration (Section~\ref{sec:v3}).
+  \item \textbf{Inference:} method 1 runs at 5.4 images/s on one A100 with 2 of 31,566 dev cells needing a
+        fallback; method 2 needs no parsing or fallback.
+\end{itemize}
+
+% =====================================================================
+\section{The task and the data}
+
+Each product image gets one class on each of six dimensions, 41 classes in total. Only human labels in
+relevant cells are scored, with weighted and macro F1 from the competition's \code{metric.py}.
+
+
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{\textwidth}{lrrY}
+\toprule
+Split & Images & Products & Use \\
+\midrule
+train.csv          & 11,876 & 7,260 & Training, plus our holdout \\
+Our holdout        & 600    & 378   & Whole products never trained on \\
+Our training set   & 11,276 & 6,882 & train.csv minus the holdout \\
+dev                & 5,261  & 3,371 & Public leaderboard \\
+final              & 5,292  & ---   & Encrypted 7z, passphrase released 28 Nov 13:00 CET \\
+\bottomrule
+\end{tabularx}
+\caption{Data splits.}
+\end{table}
+
+\begin{itemize}
+  \item Each row carries product context: title, brand, product type, category and subcategory.
+  \item Each label has a \code{\_source} (human or model prelabel) and a \code{\_relevant} flag. The metric
+        ignores model prelabels and irrelevant cells.
+  \item The submission has 10,553 rows in \code{sample\_submission.csv} order, with no empty cells and only
+        valid classes.
+\end{itemize}
+
+% =====================================================================
+\section{Preprocessing}
+
+The decisive preprocessing step was tokenizing the JSON answer as one string. Tokenizing it piece by piece
+left every answer unparseable (0 of 600 valid).
+
+\paragraph{Splits.} The holdout takes whole products until it reaches about 600 images, so no product
+appears in both training and holdout. Seed 3407.
+
+\paragraph{Images.} Transparency is composited onto white, then each image is padded to a square so the
+product is never cropped. It is resized to 224\,px and normalized with CLIP's mean and standard deviation.
+
+\paragraph{Prompt.} Apertus's own chat template builds the prompt, with thinking disabled
+(\code{enable\_\allowbreak thinking=False}):
+\begin{itemize}
+  \item the system prompt lists the six dimensions and their valid classes;
+  \item the user turn holds the product title, brand, product type and category;
+  \item the answer is a JSON object with the six keys in a fixed order, closed by \code{<|assistant\_end|>}.
+\end{itemize}
+
+\paragraph{Loss mask.} JSON structure tokens (braces, keys, quotes, commas) are always in the loss, so the
+model learns the format. A value is in the loss only when its label is human and relevant
+(\code{TRAIN\_ONLY\_RELEVANT = True}). Model prelabels are left out.
+
+\paragraph{The tokenization fix.} Our first version tokenized each answer piece (key, value, punctuation)
+separately. That produced token splits Apertus never sees in real text. Tokenized whole, a value merges with
+its closing quote and comma (\code{white",} is one token); piecewise, they were split apart. Generation then
+drifted into unparseable output. The fix tokenizes the whole answer at once and derives each token's loss
+flag from its character offsets.
+
+
+
+% =====================================================================
+\section{Architecture}
+
+Our first model turns Apertus v1.5 8B into a vision-language model: CLIP patch features become 256
+``image tokens'' in Apertus's embedding space, and Apertus writes the labels as JSON.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=edge, rounded corners=4pt, line width=0.6pt, minimum width=6.2cm, minimum height=1.05cm,
+              align=center, inner sep=4pt},
+  trained/.style={box, draw=accent, fill=accentbg, line width=1.1pt},
+  arr/.style={-{Stealth[length=5pt]}, draw=edge, line width=0.6pt},
+  node distance=0.55cm and 1.0cm
+]
+\node[box] (img) {\textbf{Product image}\\{\footnotesize\color{quiet} on white, padded to a square, 224\,px}};
+\node[box, below=of img] (clip) {\textbf{CLIP ViT-L/14, frozen}\\{\footnotesize\color{quiet} 256 patch features, 1024-d}};
+\node[trained, below=of clip] (proj) {\textbf{Projector, 21.0M parameters}\\{\footnotesize 256 image tokens, 4096-d}};
+
+\node[box, right=of img] (ctx) {\textbf{Product context}\\{\footnotesize\color{quiet} title, brand, product type, category}};
+\node[box, below=of ctx] (tpl) {\textbf{Apertus chat template}\\{\footnotesize\color{quiet} six dimensions and classes, thinking off}};
+\node[box, below=of tpl] (emb) {\textbf{Token embeddings, frozen}\\{\footnotesize\color{quiet} prompt + JSON answer, 4096-d}};
+
+\node[trained, minimum width=13.4cm, minimum height=1.5cm, below=0.8cm of $(proj.south)!0.5!(emb.south)$] (ap)
+  {\textbf{Apertus v1.5 8B, frozen, with LoRA (39.8M trainable)}\\
+   {\footnotesize [BOS] + 256 image tokens + prompt + answer, as \code{inputs\_embeds}, bfloat16}\\
+   {\footnotesize loss on JSON structure and on values with human, relevant labels}};
+
+\node[box, below=0.8cm of ap.south -| proj] (ans) {\textbf{JSON answer}\\{\footnotesize\color{quiet} six fields, greedy decoding}};
+\node[box, right=of ans] (parse) {\textbf{Per-field parse + fallback}\\{\footnotesize\color{quiet} a valid class in every cell of submission.csv}};
+
+\draw[arr] (img) -- (clip);  \draw[arr] (clip) -- (proj);
+\draw[arr] (ctx) -- (tpl);   \draw[arr] (tpl) -- (emb);
+\draw[arr] (proj.south) -- (proj.south |- ap.north);
+\draw[arr] (emb.south) -- (emb.south |- ap.north);
+\draw[arr] (ans.north |- ap.south) -- (ans.north);
+\draw[arr] (ans) -- (parse);
+\end{tikzpicture}
+\caption{Run C architecture: CLIP projector + Apertus v1.5 8B with LoRA. Highlighted boxes hold the trained
+parts; everything else is frozen.}
+\end{figure}
+
+Only the projector and the LoRA adapters train, about 61M of 8.9B parameters (0.45\% for LoRA). Apertus is
+loaded with \code{Apertus1p5ForConditionalGeneration}; with \code{inputs\_embeds} and no \code{pixel\_values},
+only its language model runs, so its own image and audio tokenizers stay unused.
+
+\begin{itemize}
+  \item \textbf{Projector:} maps each 1024-d CLIP patch feature to a 4096-d Apertus embedding (21.0M
+        parameters, fp32), cast to bfloat16 before Apertus.
+  \item \textbf{Sequence:} \code{[BOS] + 256 image tokens + prompt + answer + <|assistant\_end|>}, left-padded
+        so every answer ends at the same position. Labels are $-100$ outside the answer.
+  \item \textbf{LoRA:} on the q, k, v, o, up and down projections of every language-model layer.
+\end{itemize}
+
+\paragraph{Second method: dual encoders and six classification heads (run D, best holdout score).}
+It replaces text generation with classification:
+\begin{itemize}
+  \item SigLIP-SO400M (384\,px, $27 \times 27$ patches, for text and overlays) and DINOv2-Large (for geometry
+        and orientation) are concatenated per patch and pooled to a $9 \times 9$ grid. With a global token and
+        a token of pixel statistics (size, aspect ratio, transparency, corner brightness, edges touched), that
+        gives 83 visual tokens.
+  \item Apertus with LoRA runs one forward pass. For each dimension, a learned query attends over the hidden
+        states; the pooled vector, the last hidden state and the pixel statistics feed a 512-d bottleneck and a
+        linear classifier. The six heads output 41 logits in total.
+  \item Every prediction is a valid class, so no parsing or fallback is needed.
+\end{itemize}
+
+% =====================================================================
+\section{Training setup and compute}
+
+All scored runs trained on one NVIDIA A100-SXM4-80GB in a Hugging Face JupyterLab Space, in bfloat16.
+Kaggle's free T4s were not usable: Apertus overflows in float16 there.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+Setting & CLIP projector + LoRA (run C) & Six-head model (run D, best holdout) \\
+\midrule
+Vision encoder       & CLIP ViT-L/14, frozen & SigLIP-SO400M-384 + DINOv2-Large, last 2 blocks trained \\
+Image tokens         & 256 & 83 (81 pooled patches + global + metadata) \\
+LoRA targets         & q, k, v, o, up, down projections & q, k, v, o, gate, up, down \\
+LoRA rank / alpha    & peft defaults & 32 / 64, dropout 0.05 \\
+Trainable parameters & 21.0M projector + 39.8M LoRA & 78.3M projector and heads + 79.7M LoRA + 55.7M vision \\
+Effective batch      & 16 ($4 \times 4$ accumulation) & 16 ($8 \times 2$ accumulation) \\
+Learning rates       & projector 1e-3, LoRA 2e-4 & heads 4e-4, LoRA 2e-4, vision 3e-5 \\
+Warmup               & 5\% of steps & 6\%, plus 120 head-only steps \\
+Loss                 & Next-token cross-entropy on the masked answer & Class-weighted focal loss ($\gamma = 1.0$), label smoothing 0.02 \\
+Epochs               & 3 (2,115 steps) & 10 configured (9,160 steps) \\
+Step time            & 3.3\,s & 1.7\,s \\
+Wall time            & about 2 hours & about 4.3 hours estimated \\
+\bottomrule
+\end{tabularx}
+\caption{Training configuration of the two methods.}
+\end{table}
+
+\begin{itemize}
+  \item Gradient checkpointing turns on automatically only on GPUs under 40\,GB; it was off on the A100.
+  \item Software: torch 2.8.0+cu128, Swiss AI's transformers branch (needed for the \code{apertus1p5} model
+        type), accelerate 1.16.0, peft 0.22.0, bitsandbytes 0.50.2.
+  \item Secrets (\code{HF\_TOKEN}, \code{KAGGLE\_API\_TOKEN}) come from Space settings and are never printed.
+        Data, model cache and outputs live on persistent storage at \code{/data}.
+\end{itemize}
+
+% =====================================================================
+\section{Experiments and results}
+
+We judge every run on the same 600 holdout images, scored with the competition's \code{metric.py}. The
+holdout is split by product, is never trained on, and is left out of the label cleaning, so its scores are
+comparable across runs. Run D, the six-head model, is the best at 0.861 macro F1. For the CLIP model, LoRA
+plus full-data training lifted macro F1 from 0.205 to 0.750. ``Strict'' counts an unparseable answer as
+wrong, ``with fallback'' fills missing fields with the most frequent class. Run D's score is reported
+without its per-class probability multipliers: they are tuned on this same holdout, so the score with them
+(0.882) is optimistic.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{Y>{\raggedright\arraybackslash}p{2.1cm}lcccc}
+\toprule
+ & & & \multicolumn{2}{c}{Holdout, strict} & \multicolumn{2}{c}{Holdout, fallback} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Run & Training data & Valid & W-F1 & M-F1 & W-F1 & M-F1 \\
+\midrule
+A. CLIP projector, piecewise tokenization & 20-product smoke subset & 0/600 & --- & --- & --- & --- \\
+B. CLIP projector, tokenization fixed & 20 products (30 images, 2 steps) & 400/600 & 0.411 & 0.162 & 0.560 & 0.205 \\
+C. CLIP projector + LoRA, 3 epochs & 11,276 images & 600/600 & 0.899 & 0.750 & 0.900 & 0.750 \\
+D. SigLIP + DINOv2 + LoRA, six heads & 14,647 examples per epoch & all & n/r & \textbf{0.861} & --- & --- \\
+\bottomrule
+\end{tabularx}
+\caption{All runs on the 600-image holdout. W-F1 / M-F1 = weighted / macro F1; n/r = not recorded. Run D has no parsing step, so it has no fallback score.}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccr}
+\toprule
+ & Run C & Run C & Run D & \\
+Dimension & F1 macro & F1 weighted & F1 macro & Scored cells \\
+\midrule
+individuals          & 0.968 & 0.994 & 0.968 & 487 \\
+background           & 0.878 & 0.954 & 0.930 & 486 \\
+subject              & 0.754 & 0.869 & 0.848 & 564 \\
+text\_classification & 0.707 & 0.959 & 0.717 & 539 \\
+text\_language       & 0.617 & 0.881 & 0.892 & 251 \\
+perspective          & 0.576 & 0.671 & 0.812 & 358 \\
+\midrule
+\textbf{overall}     & \textbf{0.750} & \textbf{0.900} & \textbf{0.861} & 2,685 \\
+\bottomrule
+\end{tabular}
+\caption{Runs C and D per dimension on the holdout (run C with fallback).}\label{tab:perdim}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Perspective is the weakest dimension of run C} (0.576 macro): ten fine-grained viewing
+        angles, with left/right confusions, at only 224\,px. Run D lifts it to 0.812, and text\_language from
+        0.617 to 0.892.
+  \item \textbf{Text type is the weakest dimension of run D} (0.717 macro), barely above run C.
+  \item \textbf{Rare classes pull macro F1 down} in text\_language (Dutch has 20 human labels, Italian 41) and
+        text\_classification (certification\_seal has 58).
+  \item \textbf{Run B diagnostics:} teacher-forced loss was 0.383 on train and 0.425 on holdout, so the model
+        was not overfitting. Image tokens had a mean norm of 49.8 against 9.1 for text embeddings.
+  \item \textbf{Run C training loss} fell from 0.84 at step 1 to 0.08--0.17 by step 50, and to about
+        0.003--0.04 in epoch 3.
+\end{itemize}
+
+On the Kaggle public leaderboard (macro F1 on about half of the test data), run D scored 0.87477 in its
+first submission and \textbf{0.88818} at best, out of 17 submissions; the organizers' fine-tuned Qwen 3.5 9B
+scores 0.91707 there. We report the holdout as our main evidence because the leaderboard is computed on only
+part of the test data.
+
+% =====================================================================
+\section{What didn't work}\label{sec:fail}
+
+Twelve attempts failed before we had a scoring pipeline; the two that cost the most were training on
+Kaggle's T4s and tokenizing the answer piece by piece.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{YYYY}
+\toprule
+What we tried & What happened & Why & What replaced it \\
+\midrule
+Train on Kaggle's free $2\times$T4, float16 & Loss became NaN from about layer 4 & Apertus activations exceed the float16 range; T4 has no native bfloat16 & A100 80\,GB on Hugging Face, bfloat16 \\
+Emulated bfloat16 on T4 & Forward pass 1.75\,s instead of 0.06\,s, about $30\times$ slower & No bfloat16 hardware on T4 & Same move to the A100 \\
+Tokenize the JSON answer piece by piece & 0 of 600 answers parseable; per-token loss of 20--40 on \code{\{}, \code{"} and \code{,} & Token splits that never occur in real text & Tokenize the whole answer, loss flags from character offsets \\
+Train only the projector, on 20 products & 400 of 600 parseable; 0.411 / 0.162 F1; subject F1 near 0, with invented classes such as ``water\_kettle'' & Too little data, and a frozen language model does not learn a closed label set & LoRA on the language model, all 11,276 images: 0.900 / 0.750 \\
+Parse the whole JSON at once & One invalid field cost all six fields of an image & Strict parsing & Per-field regex with a fallback class \\
+Look for a missing label shift in the loss & No bug found & The fork's \code{ForCausalLMLoss} already shifts labels & Kept the loss as it was \\
+A 25-epoch schedule & Rejected before running & About 16 hours at 3.3\,s per step, past the deadline & 3 epochs, about 2 hours \\
+\bottomrule
+\end{tabularx}
+\caption{Modelling and training.}
+\end{table}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{YYYY}
+\toprule
+What we tried & What happened & Why & What replaced it \\
+\midrule
+Stock transformers with \code{AutoModel\allowbreak ForCausalLM} & \code{apertus1p5} model type not recognized & Apertus v1.5 is not in a transformers release & Swiss AI's transformers branch at a pinned commit, \code{Apertus1p5For\allowbreak Conditional\allowbreak Generation} \\
+The branch with its \code{[torch,vision,audio]} extras & numpy downgraded below 2, pandas broke (``numpy.dtype size changed'') & The audio extras require numpy $<$ 2 & Install without extras; import check in a fresh process \\
+An L40S Space on Hugging Face & ``Not enough hardware capacity'' & Hardware shortage & A100 80\,GB \\
+Local machine & \code{ImportError: ScalingType} & torchao 0.18.0 does not match torch 2.8 & Cloud only; locally, torchao 0.13.0 would fix it \\
+Kaggle login with username and key & Kaggle now issues a single-string token & API change & Read \code{KAGGLE\_API\_TOKEN} first, old pair as fallback \\
+\bottomrule
+\end{tabularx}
+\caption{Environment.}
+\end{table}
+
+% =====================================================================
+\section{Inference and submission}
+
+The CLIP model predicts at 5.4 images/s, so all 5,261 dev images took 16.3 minutes and the 5,292 final
+images need about 16 minutes. The deadline requires at least 2 images/s.
+
+\begin{enumerate}
+  \item \textbf{Generate.} Batches of 32 prompts (identical to the training prompt, without the answer),
+        greedy decoding, up to 120 new tokens.
+  \item \textbf{Parse per dimension.} Each field is read with its own regex, so one invented class (for
+        example subject ``water\_kettle'') no longer invalidates the other five.
+  \item \textbf{Fallback.} A field with no valid class gets the most frequent human label of that dimension.
+        In run C only 2 of 31,566 dev cells needed it; in run B, 4,331.
+  \item \textbf{Final images.} At 13:00 CET the passphrase is typed into a hidden prompt (never printed or
+        saved). The notebook extracts \code{final\_encrypted.bin} with py7zr, checks every image exists, and
+        predicts them.
+  \item \textbf{Write and validate.} Predictions are merged into \code{sample\_submission.csv}. Asserts check
+        the same 10,553 rows in the same order, no duplicates, and only valid classes; then
+        \code{submission.csv} is written.
+\end{enumerate}
+
+Deadline plan for 28 November 2026: final predictions from 13:00, upload by 14:15, final submission selected
+by 14:30 CET.
+
+The six-head model removes text generation and parsing entirely: one forward pass yields 41 logits. At
+inference it adds guideline rules (no top\_down or bottom\_up for clothing; nutritional\_info suppressed
+outside Beauty \& Supermarket; images of 4\,px or less are placeholders), a hash lookup against identical
+training images, and per-class probability multipliers calibrated on the holdout.
+
+% =====================================================================
+\section{v3: last-day improvements}\label{sec:v3}
+
+An analysis of the v2 notebook and the data on the final day led to six changes, with the architecture kept
+unchanged so the v2 checkpoint (0.88818) can be reused (\code{src/apertus\_siglip\_dinov2\_6heads\_hf\_v3.ipynb}):
+\begin{itemize}
+  \item \textbf{Bug fix.} v2 saved the best LoRA adapter but never reloaded it: predictions combined the LoRA of
+        the last training step with the heads of the best epoch. v3 loads all four parts of a checkpoint.
+  \item \textbf{Second model, new seed, 3 epochs}, with an exponential moving average of the weights and a
+        cosine schedule that shortens itself if it would pass a safety stop before the upload deadline. On the
+        holdout, each model alone and their average are compared and the best is used.
+  \item \textbf{Horizontal-flip test-time augmentation}, with left/right perspectives swapped back; kept per
+        dimension only when it raises the holdout macro F1, and never for the two text dimensions.
+  \item \textbf{Cross-checked calibration.} The leaderboard metric is macro F1, and rare classes have 1--5
+        holdout examples, so v2's multipliers (up to $2.8\times$) could overfit. v3 fits them on half of the
+        holdout products and tests them on the other half, both ways, and keeps a dimension's multipliers only
+        if they help on the unseen half.
+  \item \textbf{Larger duplicate bank} for dev and final: train plus holdout human labels.
+  \item \textbf{Cached probabilities} per model and split, so the final images are predicted once per model.
+\end{itemize}
+
+% =====================================================================
+\section{Results and resources (Galaxus section 7)}
+
+\begin{itemize}
+  \item \textbf{Kaggle:} team PrismAI, best public score 0.88818 (run D, v2). The selected final submission is
+        \code{submission\_v3.csv} from the v3 notebook, or the 0.88818 file if v3 does not improve it.
+  \item \textbf{Per dimension:} macro F1 on our holdout is in Table~\ref{tab:perdim} (run D: subject 0.848, background 0.930,
+        perspective 0.812, individuals 0.968, text\_classification 0.717, text\_language 0.892).
+  \item \textbf{What mattered:} switching from JSON generation to six classification heads (0.750 to 0.861
+        holdout macro F1); a higher-resolution second encoder for perspective and text; LoRA on the language
+        model; the whole-answer tokenization fix for method 1. What did not work: Section~\ref{sec:fail}.
+  \item \textbf{Models:} \code{swiss-ai/Apertus-v1.5-8B} (core, LoRA fine-tuned);
+        \code{google/siglip-so400m-patch14-384} and \code{facebook/dinov2-large} (image encoders, last two blocks
+        fine-tuned); \code{openai/clip-vit-large-patch14} (method 1, frozen). All open weights; no closed model or
+        API at runtime.
+  \item \textbf{Resources:} one A100-SXM4-80GB, bfloat16. Method 1: batch 4\,$\times$\,4, 5.4 images/s at inference,
+        so 100,000 images a day take about 5.1 A100-hours. Method 2: batch 8\,$\times$\,2, one forward pass per
+        image without generation; its throughput is printed by the notebook during prediction.
+  \item \textbf{Deployment:} all weights are downloaded once at build time; at runtime the pipeline needs no
+        network, so it runs on-premise, air-gapped or in a Swiss sovereign cloud. The \code{LLM\_BASE\_URL} /
+        \code{LLM\_API\_KEY} variables are not used, since Apertus runs from local weights.
+  \item \textbf{Code:} \url{https://github.com/ahmadtabsho/zurich-galaxus}, all notebooks in \code{src/}.
+  \item \textbf{Commit and weights:} the commit and the Hugging Face revision of the fine-tuned weights
+        (heads, LoRA, vision blocks) that produced the final submission are listed in \code{technical\_report.md}.
+\end{itemize}
+
+% =====================================================================
+\section{Limitations and next steps}
+
+Perspective and rare languages are where the remaining F1 is; the six-head model targets both.
+
+\begin{itemize}
+  \item \textbf{Class imbalance.} Run C trains with plain cross-entropy. The six-head model adds smoothed
+        inverse-frequency class weights, focal loss and oversampling of classes with fewer than 220 labels.
+  \item \textbf{Label noise.} The six-head model repairs visually verified label errors in training rows only
+        (for example food packs labelled \code{packaging}, transparent PNGs labelled \code{color}), and keeps
+        the holdout untouched.
+  \item \textbf{Image-token scale.} Projected image tokens are about $5\times$ the norm of text embeddings
+        (49.8 against 9.1). Normalizing them may help training stability.
+  \item \textbf{Single holdout.} One 600-image split; no cross-validation, so differences of about 0.01 are
+        within noise.
+  \end{itemize}
+
+\end{document}

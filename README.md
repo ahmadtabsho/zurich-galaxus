@@ -5,7 +5,28 @@
 ### Hack Apertus x Galaxus: product image classification
 https://www.kaggle.com/competitions/hackapertus-galaxus
 
-`Add your team name`
+**Team: PrismAI** — Kaggle team PrismAI, best public leaderboard score **0.88818** (macro F1)
+
+### Our solution
+
+Apertus v1.5 8B as the core of a vision-language classifier. SigLIP-SO400M-384 and DINOv2-Large image
+features plus pixel statistics become 83 visual tokens; Apertus (LoRA fine-tuned) runs one forward pass, and
+six classification heads output one valid class per dimension. Guideline rules, a duplicate-image lookup and
+holdout-checked calibration follow. All weights are open and run locally, so it deploys on-premise,
+air-gapped or in a Swiss sovereign cloud.
+
+| What | Where |
+| --- | --- |
+| Technical report (PDF, 6 pages) | [PrismAI_Report.pdf](PrismAI_Report.pdf), LaTeX source in [report/](report/) |
+| Technical report (markdown, incl. section 7 results) | [technical_report.md](technical_report.md) |
+| Final method, v3 (v2 checkpoint + second-seed ensemble + flip TTA) | [src/apertus_siglip_dinov2_6heads_hf_v3.ipynb](src/apertus_siglip_dinov2_6heads_hf_v3.ipynb) |
+| Best leaderboard model, v2 (trains the checkpoint v3 uses) | [src/apertus_siglip_dinov2_6heads_hf_v2.ipynb](src/apertus_siglip_dinov2_6heads_hf_v2.ipynb) |
+| First method: CLIP projector + LoRA, JSON answers | [src/apertus_clip_projector_hf_v2.ipynb](src/apertus_clip_projector_hf_v2.ipynb) (also `_hf`, local and Kaggle versions) |
+
+**Run it:** a Hugging Face JupyterLab Space with an A100 80 GB (bfloat16 is required; Apertus overflows in
+float16), secrets `HF_TOKEN` and `KAGGLE_API_TOKEN`. Run the v2 notebook from the top, then the v3 notebook in
+the same Space. After 13:00 CET set `PREDICT_FINAL = True` in v3 and it writes `submission_v3.csv`. Details in
+section 6 of [technical_report.md](technical_report.md).
 
 Template repository for [Hack Apertus](https://hackapertus.ch/) submissions.
 Every project keeps the same layout, so organizers and judges find the same

@@ -5,7 +5,9 @@
 ### Hack Apertus x Galaxus: product image classification
 https://www.kaggle.com/competitions/hackapertus-galaxus
 
-**Team: PrismAI** — Kaggle team PrismAI, best public leaderboard score **0.88818** (macro F1)
+**Team: PrismAI** — Ahmad Tabsho (lead), Tacdin Ozmen, Daniela Muc, Christina Klochko
+
+Kaggle team PrismAI: public leaderboard 0.88818 (our six-head model) and 0.894 (team ensemble); final submission: the v4 blend of both.
 
 ### Our solution
 
@@ -19,14 +21,18 @@ air-gapped or in a Swiss sovereign cloud.
 | --- | --- |
 | Technical report (PDF, 6 pages) | [PrismAI_Report.pdf](PrismAI_Report.pdf), LaTeX source in [report/](report/) |
 | Technical report (markdown, incl. section 7 results) | [technical_report.md](technical_report.md) |
-| Final method, v3 (v2 checkpoint + second-seed ensemble + flip TTA) | [src/apertus_siglip_dinov2_6heads_hf_v3.ipynb](src/apertus_siglip_dinov2_6heads_hf_v3.ipynb) |
+| **Final notebook, v4** (v3 + blend with the team ensemble, model backup zip) | [src/apertus_siglip_dinov2_6heads_hf_v4.ipynb](src/apertus_siglip_dinov2_6heads_hf_v4.ipynb) |
+| Team ensemble: fastfusion + Apertus-lead (V-JEPA 2), 0.894 public | [src/Prism_AI_Apertus_Vision_Kaggle.ipynb](src/Prism_AI_Apertus_Vision_Kaggle.ipynb) |
+| Local inference from the backup zip (one image or a csv) | [src/prismai_inference.py](src/prismai_inference.py) |
+| v3 (v2 checkpoint + second-seed ensemble + flip TTA) | [src/apertus_siglip_dinov2_6heads_hf_v3.ipynb](src/apertus_siglip_dinov2_6heads_hf_v3.ipynb) |
 | Best leaderboard model, v2 (trains the checkpoint v3 uses) | [src/apertus_siglip_dinov2_6heads_hf_v2.ipynb](src/apertus_siglip_dinov2_6heads_hf_v2.ipynb) |
 | First method: CLIP projector + LoRA, JSON answers | [src/apertus_clip_projector_hf_v2.ipynb](src/apertus_clip_projector_hf_v2.ipynb) (also `_hf`, local and Kaggle versions) |
 
 **Run it:** a Hugging Face JupyterLab Space with an A100 80 GB (bfloat16 is required; Apertus overflows in
 float16), secrets `HF_TOKEN` and `KAGGLE_API_TOKEN`. Run the v2 notebook from the top, then the v3 notebook in
-the same Space. After 13:00 CET set `PREDICT_FINAL = True` in v3 and it writes `submission_v3.csv`. Details in
-section 6 of [technical_report.md](technical_report.md).
+the same Space, then v4 (it also runs on its own). After 13:00 CET set `PREDICT_FINAL = True` and v4 writes
+`submission_v4.csv`. Local inference: `python src/prismai_inference.py --zip <backup.zip> --image photo.jpg`.
+Details in section 6 of [technical_report.md](technical_report.md).
 
 Template repository for [Hack Apertus](https://hackapertus.ch/) submissions.
 Every project keeps the same layout, so organizers and judges find the same

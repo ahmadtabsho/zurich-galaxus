@@ -6,8 +6,8 @@ A deeper write-up than the README: what we built, how it works, and what the num
 - **Challenge partner:** Digitec Galaxus
 - **Challenge:** Hack Apertus x Galaxus: product image classification
 - **Event:** On-site Zurich
-- **Team:** PrismAI — Ahmad Tabsho, `member`, `member`, `member`
-- **Demo:** `link to video`
+- **Team:** PrismAI — Ahmad Tabsho (lead), Tacdin Ozmen, Daniela Muc, Christina Klochko
+- **Demo:** `link to video` (to add once uploaded)
 
 ## 1. Summary
 
@@ -21,7 +21,10 @@ text language; 41 classes). We built two Apertus v1.5 8B methods:
    every answer is a valid class. Holdout: **0.861 macro F1**. Kaggle public leaderboard: **0.88818**.
 
 v3 (final day) adds a weight-loading fix, a second-seed ensemble, flip test-time augmentation and cross-checked
-calibration on top of the method 2 checkpoint.
+calibration on top of the method 2 checkpoint. **v4**, our final notebook, blends these probabilities with the
+team's second pipeline (`src/Prism_AI_Apertus_Vision_Kaggle.ipynb`: fusion transformers on Apertus context +
+SigLIP/DINOv2 grids, and an Apertus-lead model with SigLIP, DINOv2 and V-JEPA 2 soft tokens; five published runs,
+0.894 on the public leaderboard).
 
 ## 2. Architecture
 
@@ -96,13 +99,21 @@ csv files and images). Product images may show people; we do not store or publis
    packages, downloads the data, trains and writes `runs/apertus_siglip_dinov2_6heads_v2/`.
 4. Then `src/apertus_siglip_dinov2_6heads_hf_v3.ipynb` in the same Space: it reuses that checkpoint, trains a
    second model for 3 epochs, and after the passphrase writes `submission_v3.csv`.
+5. `src/apertus_siglip_dinov2_6heads_hf_v4.ipynb` runs the same pipeline on its own (or, with `BLEND_ONLY = True`,
+   only blends cached probabilities) and blends with the team ensemble (`BLEND_ALPHA`) into `submission_v4.csv`.
+   Section 18 packs the trained weights into a zip.
+6. Local inference from that zip, one image or a csv: `python src/prismai_inference.py --zip <backup.zip> --image
+   photo.jpg` or `--csv final.csv --sample-submission sample_submission.csv --out submission.csv`.
+7. The team pipeline: `src/Prism_AI_Apertus_Vision_Kaggle.ipynb` (Kaggle notebook that launches a Hugging Face job
+   with the published runs in `khrystynaklochko/prism-ai-apertus-vision`).
 
 Seeds: holdout split 3407, v2 training 3407, v3 second model 1234. Hardware: 1× A100-SXM4-80GB, bfloat16.
 
 ## 7. Galaxus challenge: results and resources
 
-- **Kaggle:** team PrismAI, best public score **0.88818** (method 2, v2). Final selected submission:
-  `submission_v3.csv`, or the 0.88818 file if v3 does not improve on it. `fill in which one was selected`
+- **Kaggle:** team PrismAI. Public scores: **0.88818** for method 2 (v2) alone, **0.894** for the team's
+  fastfusion / Apertus-lead ensemble. Final selected submission: `submission_v4.csv` (blend of both), produced by
+  `src/apertus_siglip_dinov2_6heads_hf_v4.ipynb`.
 - **Per dimension (holdout, method 2, macro F1):** subject 0.848, background 0.930, perspective 0.812,
   individuals 0.968, text_classification 0.717, text_language 0.892; overall **0.861**.
   Method 1 on the same holdout: 0.754, 0.878, 0.576, 0.968, 0.707, 0.617; overall 0.750 (0.900 weighted).
@@ -116,13 +127,15 @@ Seeds: holdout split 3407, v2 training 3407, v3 second model 1234. Hardware: 1×
   Details in Section 7 of the PDF.
 - **Models:** `swiss-ai/Apertus-v1.5-8B` (core, LoRA); `google/siglip-so400m-patch14-384` and
   `facebook/dinov2-large` (image encoders, last 2 blocks fine-tuned); `openai/clip-vit-large-patch14`
-  (method 1, frozen). Reference only: the organizers' Qwen 3.5 9B notebook.
+  (method 1, frozen); `facebook/vjepa2-vitl-fpc64-256` (team pipeline, Apertus-lead run, frozen). Reference only: the organizers' Qwen 3.5 9B notebook.
 - **Resources:** 1× A100-SXM4-80GB (80 GB VRAM). Method 2: batch 8 × 2 accumulation, about 1.7 s per step in
   the warm-up stage. Method 1: batch 4 × 4, 3.3 s per step, 5.4 images/s at inference, so 100,000 images a
   day need about 5.1 A100-hours. Method 2 uses one forward pass per image without generation; its images/s
   is printed by the notebook. `fill in method 2 images/s`
-- **Commit and weights:** commit `fill in the commit of the final submission`; fine-tuned weights (heads,
-  LoRA, vision blocks) at `fill in the Hugging Face repo and revision`.
+- **Commit and weights:** code commit __COMMIT__ (this repository). Team pipeline weights: public
+  `khrystynaklochko/prism-ai-apertus-vision` (runs ff-dev-1, ff-dev-2, ff-dev-3, ff-lead-4, ff-dev-5). Weights of
+  our six-head models: packed by Section 18 of the v4 notebook (`UPLOAD_TO_HF` pushes them to a Hugging Face
+  model repo and prints the revision to add here).
 - **Label errors sent to the hosts:** none sent as a csv; the repairs we applied are listed in Section 4.
 
 ## License

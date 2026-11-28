@@ -45,7 +45,7 @@
 
 \title{\textbf{PrismAI --- Technical Report}\\[4pt]
 \large Apertus v1.5 for Galaxus Product Image Classification}
-\author{Team PrismAI --- Ahmad Tabsho}
+\author{Team PrismAI --- Ahmad Tabsho (lead), Tacdin Ozmen, Daniela Muc, Christina Klochko}
 \date{28 November 2026}
 
 \begin{document}
@@ -407,13 +407,15 @@ unchanged so the v2 checkpoint (0.88818) can be reused (\code{src/apertus\_sigli
   \item \textbf{Larger duplicate bank} for dev and final: train plus holdout human labels.
   \item \textbf{Cached probabilities} per model and split, so the final images are predicted once per model.
 \end{itemize}
+\textbf{v4} (final) blends these probabilities with the team's second pipeline: five published runs of fusion
+transformers and an Apertus-lead model with V-JEPA 2 features (0.894 public), weighted by \code{BLEND\_ALPHA}.
 
 % =====================================================================
 \section{Results and resources (Galaxus section 7)}
 
 \begin{itemize}
-  \item \textbf{Kaggle:} team PrismAI, best public score 0.88818 (run D, v2). The selected final submission is
-        \code{submission\_v3.csv} from the v3 notebook, or the 0.88818 file if v3 does not improve it.
+  \item \textbf{Kaggle:} team PrismAI; public 0.88818 (run D, v2) and 0.894 (team ensemble). Final submission:
+        \code{submission\_v4.csv}, the v4 blend of both.
   \item \textbf{Per dimension:} macro F1 on our holdout is in Table~\ref{tab:perdim} (run D: subject 0.848, background 0.930,
         perspective 0.812, individuals 0.968, text\_classification 0.717, text\_language 0.892).
   \item \textbf{What mattered:} switching from JSON generation to six classification heads (0.750 to 0.861

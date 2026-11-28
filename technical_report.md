@@ -132,7 +132,7 @@ Seeds: holdout split 3407, v2 training 3407, v3 second model 1234. Hardware: 1×
   the warm-up stage. Method 1: batch 4 × 4, 3.3 s per step, 5.4 images/s at inference, so 100,000 images a
   day need about 5.1 A100-hours. Method 2 uses one forward pass per image without generation; its images/s
   is printed by the notebook. `fill in method 2 images/s`
-- **Commit and weights:** code commit __COMMIT__ (this repository). Team pipeline weights: public
+- **Commit and weights:** code commit `515dbf9` (this repository). Team pipeline weights: public
   `khrystynaklochko/prism-ai-apertus-vision` (runs ff-dev-1, ff-dev-2, ff-dev-3, ff-lead-4, ff-dev-5). Weights of
   our six-head models: packed by Section 18 of the v4 notebook (`UPLOAD_TO_HF` pushes them to a Hugging Face
   model repo and prints the revision to add here).
